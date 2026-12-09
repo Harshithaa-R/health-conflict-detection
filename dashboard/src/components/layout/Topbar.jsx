@@ -1,19 +1,58 @@
-import React from "react";
+import React, { useState } from "react";
+import api from "../../api/client";
 
 const PAGE_TITLES = {
   dashboard:   "Supervisor Dashboard",
   conflicts:   "Conflict Queue",
   patients:    "All Patients",
+  "data-quality": "Data Quality Review",
   reliability: "Source Reliability",
   analytics:   "Analytics Engine",
   audit:       "Audit Trail",
+  admin:       "Administration",
 };
 
-export default function Topbar({ page, patientSummary, notifications = [], showNotifs, setShowNotifs }) {
+export default function Topbar({ page, patientSummary, notifications = [], showNotifs, setShowNotifs, user, onLogout, onNavigate }) {
   const unread = notifications.filter(n => n.urgent).length;
+  const [showPasswordForm, setShowPasswordForm] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [passwordError, setPasswordError] = useState("");
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+
+  const logOut = async () => {
+    setLogoutError("");
+    try {
+      await onLogout();
+    } catch {
+      setLogoutError("Could not sign out. Check your connection and try again.");
+    }
+  };
+
+  const changePassword = async event => {
+    event.preventDefault();
+    setPasswordError("");
+    setPasswordBusy(true);
+    try {
+      await api.put("/auth/me/password", {
+        current_password: currentPassword,
+        new_password: newPassword,
+      });
+      setShowPasswordForm(false);
+      setCurrentPassword("");
+      setNewPassword("");
+      window.dispatchEvent(new Event("auth-expired"));
+    } catch (error) {
+      const detail = error.response?.data?.detail;
+      setPasswordError(typeof detail === "string" ? detail : "Could not change the password. Try again.");
+    } finally {
+      setPasswordBusy(false);
+    }
+  };
 
   return (
-    <div style={{
+    <div className="app-topbar" style={{
       height: 64,
       background: "#0d1117",
       borderBottom: "1px solid rgba(255,255,255,0.06)",
@@ -55,7 +94,7 @@ export default function Topbar({ page, patientSummary, notifications = [], showN
             }}>
               <div style={{ width: 6, height: 6, borderRadius: "50%", background: "#ef4444" }} />
               <span style={{ fontSize: 12, color: "#fca5a5" }}>
-                <span style={{ fontWeight: 600 }}>{patientSummary.high_risk_patients.toLocaleString()}</span> high risk
+                <span style={{ fontWeight: 600 }}>{patientSummary.high_risk_patients.toLocaleString()}</span> post-review rule flags
               </span>
             </div>
             <div style={{
@@ -66,7 +105,7 @@ export default function Topbar({ page, patientSummary, notifications = [], showN
             }}>
               <div style={{ width: 6, height: 6, borderRadius: "50%", background: "#10b981" }} />
               <span style={{ fontSize: 12, color: "#6ee7b7" }}>
-                <span style={{ fontWeight: 600 }}>Karnataka</span> · 10 districts
+                <span style={{ fontWeight: 600 }}>{patientSummary.district_count}</span> districts in loaded data
               </span>
             </div>
           </div>
@@ -75,6 +114,8 @@ export default function Topbar({ page, patientSummary, notifications = [], showN
         {/* Notification bell */}
         <div style={{ position: "relative" }}>
           <button
+            type="button"
+            aria-label={`${unread} notifications require attention`}
             onClick={e => { e.stopPropagation(); setShowNotifs(!showNotifs); }}
             style={{
               width: 36, height: 36, borderRadius: 8,
@@ -113,7 +154,7 @@ export default function Topbar({ page, patientSummary, notifications = [], showN
                 borderBottom: "1px solid rgba(255,255,255,0.06)",
                 display: "flex", justifyContent: "space-between", alignItems: "center",
               }}>
-                <span style={{ fontSize: 14, fontWeight: 700, color: "white" }}>Pipeline Alerts</span>
+                <span style={{ fontSize: 14, fontWeight: 700, color: "white" }}>Workload reminders</span>
                 <span style={{
                   background: "rgba(239,68,68,0.15)", color: "#fca5a5",
                   fontSize: 10, fontWeight: 700,
@@ -124,11 +165,16 @@ export default function Topbar({ page, patientSummary, notifications = [], showN
               </div>
 
               {notifications.map(n => (
-                <div key={n.id} style={{
+                <button key={n.id} type="button" onClick={() => {
+                  if (n.page && onNavigate) onNavigate(n.page);
+                  setShowNotifs(false);
+                }} style={{
+                  width: "100%", textAlign: "left", color: "inherit", cursor: n.page ? "pointer" : "default",
                   padding: "14px 16px",
                   borderBottom: "1px solid rgba(255,255,255,0.04)",
                   display: "flex", gap: 12,
                   background: n.urgent ? "rgba(239,68,68,0.03)" : "transparent",
+                  border: "none", font: "inherit",
                 }}>
                   <div style={{
                     width: 34, height: 34, borderRadius: 8, flexShrink: 0,
@@ -163,18 +209,90 @@ export default function Topbar({ page, patientSummary, notifications = [], showN
                     <div style={{ fontSize: 13, fontWeight: 600, color: "white", marginBottom: 3 }}>{n.title}</div>
                     <div style={{ fontSize: 12, color: "#6b7280", lineHeight: "1.5" }}>{n.body}</div>
                   </div>
-                </div>
+                </button>
               ))}
 
               <div style={{ padding: "10px 16px" }}>
                 <p style={{ fontSize: 11, color: "#374151", margin: 0, textAlign: "center" }}>
-                  These alerts are generated from your pipeline run results, not real-time data.
+                  Workload reminders use the currently loaded records and saved review log.
                 </p>
               </div>
             </div>
           )}
         </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: 4 }}>
+          <span style={{ color: "#94a3b8", fontSize: 12, whiteSpace: "nowrap" }}>
+            {user?.name} · <span style={{ textTransform: "capitalize" }}>{user?.role}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => { setPasswordError(""); setShowPasswordForm(true); }}
+            style={{
+              background: "transparent", border: "1px solid rgba(255,255,255,0.1)",
+              borderRadius: 8, padding: "8px 11px", color: "#94a3b8",
+              fontSize: 12, cursor: "pointer", whiteSpace: "nowrap",
+            }}
+          >
+            Change password
+          </button>
+          <button
+            type="button"
+            onClick={logOut}
+            style={{
+              background: "rgba(255,255,255,0.04)",
+              border: "1px solid rgba(255,255,255,0.1)",
+              borderRadius: 8, padding: "8px 11px",
+              color: "#cbd5e1", fontSize: 12, fontWeight: 600, cursor: "pointer",
+            }}
+          >
+            Log out
+          </button>
+        </div>
       </div>
+      {logoutError && (
+        <div role="alert" style={{ position: "absolute", right: 28, top: 54, color: "#fca5a5", fontSize: 12 }}>
+          {logoutError}
+        </div>
+      )}
+      {showPasswordForm && (
+        <div onClick={() => setShowPasswordForm(false)} style={{
+          position: "fixed", inset: 0, zIndex: 200, display: "grid", placeItems: "center",
+          background: "rgba(0,0,0,0.7)", padding: 20,
+        }}>
+          <form onSubmit={changePassword} onClick={event => event.stopPropagation()} style={{
+            width: "100%", maxWidth: 400, padding: 24, borderRadius: 12,
+            background: "#0f1623", border: "1px solid rgba(255,255,255,0.12)",
+          }}>
+            <h2 style={{ color: "white", fontSize: 18, marginBottom: 8 }}>Change password</h2>
+            <p style={{ color: "#94a3b8", fontSize: 13, marginBottom: 20 }}>
+              Use at least 12 characters. You will need to sign in again after the change.
+            </p>
+            <label htmlFor="current-password" style={{ display: "block", color: "#cbd5e1", fontSize: 12, marginBottom: 6 }}>
+              Current password
+            </label>
+            <input id="current-password" type="password" autoComplete="current-password" required
+              value={currentPassword} onChange={event => setCurrentPassword(event.target.value)}
+              style={{ width: "100%", padding: 10, marginBottom: 14, color: "white", background: "#090d14", border: "1px solid #293548", borderRadius: 7 }} />
+            <label htmlFor="new-password" style={{ display: "block", color: "#cbd5e1", fontSize: 12, marginBottom: 6 }}>
+              New password
+            </label>
+            <input id="new-password" type="password" autoComplete="new-password" minLength={12} required
+              value={newPassword} onChange={event => setNewPassword(event.target.value)}
+              style={{ width: "100%", padding: 10, marginBottom: 14, color: "white", background: "#090d14", border: "1px solid #293548", borderRadius: 7 }} />
+            {passwordError && <p role="alert" style={{ color: "#fca5a5", fontSize: 12, marginBottom: 12 }}>{passwordError}</p>}
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" onClick={() => setShowPasswordForm(false)} style={{
+                padding: "9px 13px", color: "#cbd5e1", background: "transparent",
+                border: "1px solid rgba(255,255,255,0.12)", borderRadius: 7, cursor: "pointer",
+              }}>Cancel</button>
+              <button type="submit" disabled={passwordBusy} style={{
+                padding: "9px 13px", color: "white", background: "#2563eb",
+                border: 0, borderRadius: 7, cursor: passwordBusy ? "wait" : "pointer",
+              }}>{passwordBusy ? "Updating…" : "Update password"}</button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

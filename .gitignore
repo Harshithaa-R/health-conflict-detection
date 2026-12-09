@@ -24,6 +24,8 @@ wheels/
 .DS_Store
 .env
 venv/
+**/.venv/
+**/.venv*/
 node_modules/
 **/node_modules/
 .cache/
@@ -32,3 +34,5 @@ firebase-debug.log
 *.log
 __pycache__/
 *.pyc
+data/auth.sqlite3
+data/auth.sqlite3-*

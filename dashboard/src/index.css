@@ -44,3 +44,25 @@ select option {
 input::placeholder {
   color: #4b5563;
 }
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
+}
+
+@media (max-width: 760px) {
+  .app-content {
+    padding: 14px !important;
+  }
+
+  .app-topbar {
+    padding: 0 12px !important;
+  }
+}

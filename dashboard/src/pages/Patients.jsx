@@ -1,17 +1,33 @@
 import React, { useEffect, useState, useCallback } from "react";
 import api from "../api/client";
+import PatientDetailModal from "../components/PatientDetailModal";
 
-const RISK_REASONS = {
-  severe_anaemia:      "Severe Anaemia",
-  hypertension_risk:   "Hypertension Risk",
-  diabetes_risk:       "Diabetes Risk",
-  low_weight_risk:     "Low Weight",
-  fundal_height_risk:  "Fundal Height",
-  poor_anc_coverage:   "Poor ANC Coverage",
-  none:                "—",
-};
-
-function RiskBadge({ isHighRisk, score }) {
+function RiskBadge({ status, isHighRisk }) {
+  if (status === "pending_review") {
+    return (
+      <span style={{
+        background: "rgba(148,163,184,0.1)", color: "#cbd5e1",
+        border: "1px solid rgba(148,163,184,0.2)",
+        fontSize: 10, fontWeight: 700,
+        padding: "3px 9px", borderRadius: 20,
+        display: "inline-flex", alignItems: "center", gap: 4,
+      }}>
+        Pending conflict review
+      </span>
+    );
+  }
+  if (status !== "assessed") {
+    return (
+      <span style={{
+        background: "rgba(148,163,184,0.1)", color: "#cbd5e1",
+        border: "1px solid rgba(148,163,184,0.2)",
+        fontSize: 10, fontWeight: 700,
+        padding: "3px 9px", borderRadius: 20,
+      }}>
+        Not assessed
+      </span>
+    );
+  }
   if (isHighRisk) {
     return (
       <span style={{
@@ -22,7 +38,7 @@ function RiskBadge({ isHighRisk, score }) {
         display: "inline-flex", alignItems: "center", gap: 4,
       }}>
         <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#ef4444", display: "inline-block" }} />
-        HIGH · {score}
+        Potential health risks identified
       </span>
     );
   }
@@ -35,7 +51,7 @@ function RiskBadge({ isHighRisk, score }) {
       display: "inline-flex", alignItems: "center", gap: 4,
     }}>
       <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#10b981", display: "inline-block" }} />
-      NORMAL · {score}
+      No health risk indicators identified
     </span>
   );
 }
@@ -47,12 +63,16 @@ const selectStyle = {
   color: "#9ca3af", fontSize: 13, outline: "none", cursor: "pointer",
 };
 
-export default function Patients() {
+export default function Patients({ canExport = false }) {
   const [records,   setRecords]   = useState([]);
   const [total,     setTotal]     = useState(0);
   const [loading,   setLoading]   = useState(true);
   const [error,     setError]     = useState(false);
   const [districts, setDistricts] = useState([]);
+  const [summary, setSummary] = useState(null);
+  const [selectedPatient, setSelectedPatient] = useState(null);
+  const [sortBy, setSortBy] = useState("patient_id");
+  const [sortOrder, setSortOrder] = useState("asc");
 
   const [search,    setSearch]    = useState("");
   const [district,  setDistrict]  = useState("");
@@ -66,6 +86,8 @@ export default function Patients() {
     if (search)    params.set("search",     search);
     if (district)  params.set("district",   district);
     if (riskLevel) params.set("risk_level", riskLevel);
+    params.set("sort_by", sortBy);
+    params.set("sort_order", sortOrder);
     params.set("page",  page);
     params.set("limit", LIMIT);
 
@@ -76,12 +98,13 @@ export default function Patients() {
         setLoading(false);
       })
       .catch(() => { setError(true); setLoading(false); });
-  }, [search, district, riskLevel, page]);
+  }, [search, district, riskLevel, page, sortBy, sortOrder]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
   useEffect(() => {
     api.get("/patients/districts").then(r => setDistricts(r.data)).catch(() => {});
+    api.get("/patients/summary").then(r => setSummary(r.data)).catch(() => {});
   }, []);
 
   if (error) return (
@@ -91,15 +114,26 @@ export default function Patients() {
   );
 
   const totalPages = Math.ceil(total / LIMIT);
+  const closeDetails = useCallback(() => setSelectedPatient(null), []);
 
   return (
     <div>
+      {selectedPatient && (
+        <PatientDetailModal patientId={selectedPatient} onClose={closeDetails} />
+      )}
+      <header style={{ marginBottom: 18 }}>
+        <h1 style={{ color: "white", fontSize: 22, marginBottom: 5 }}>All Patients</h1>
+        <p style={{ color: "#94a3b8", fontSize: 13, lineHeight: 1.5 }}>
+          Open a patient to see the screening indicators and final values behind the result. Indicators are not diagnoses; records awaiting conflict review are not screened.
+        </p>
+      </header>
       {/* Summary bar */}
-      <div style={{ display: "flex", gap: 12, marginBottom: 20 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginBottom: 20 }}>
         {[
-          { label: "All Patients",   val: total, active: riskLevel === "",       key: ""       },
-          { label: "High Risk",      val: null,  active: riskLevel === "high",   key: "high"   },
-          { label: "Normal Risk",    val: null,  active: riskLevel === "normal", key: "normal" },
+          { label: "All Patients",   val: summary?.total_patients, active: riskLevel === "",       key: ""       },
+          { label: "Potential Indicators", val: summary?.high_risk_patients, active: riskLevel === "high", key: "high" },
+          { label: "No Indicators", val: summary?.normal_patients, active: riskLevel === "normal", key: "normal" },
+          { label: "Not Assessed", val: summary?.risk_not_assessed_patients, active: riskLevel === "unassessed", key: "unassessed" },
         ].map(f => (
           <button
             key={f.key}
@@ -113,13 +147,13 @@ export default function Patients() {
               cursor: "pointer",
             }}
           >
-            {f.label}
+            {f.label}{f.val != null ? ` · ${Number(f.val).toLocaleString()}` : ""}
           </button>
         ))}
       </div>
 
       {/* Search + filters */}
-      <div style={{ display: "flex", gap: 10, marginBottom: 16 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
         <div style={{
           flex: 1,
           background: "rgba(255,255,255,0.04)",
@@ -151,10 +185,34 @@ export default function Patients() {
         </select>
 
         <select value={riskLevel} onChange={e => { setRiskLevel(e.target.value); setPage(1); }} style={selectStyle}>
-          <option value="">All Risk Levels</option>
-          <option value="high">High Risk Only</option>
-          <option value="normal">Normal Risk Only</option>
+          <option value="">All Screening Results</option>
+          <option value="high">Potential Indicators Only</option>
+          <option value="normal">No Indicators Only</option>
+          <option value="unassessed">Not Assessed Only</option>
         </select>
+        <label style={{ display: "flex", alignItems: "center", gap: 7, color: "#94a3b8", fontSize: 12 }}>
+          Sort
+          <select aria-label="Sort patients" value={sortBy}
+            onChange={event => { setSortBy(event.target.value); setPage(1); }} style={selectStyle}>
+            <option value="patient_id">Patient ID</option>
+            <option value="name">Name</option>
+          </select>
+        </label>
+        <button type="button" onClick={() => setSortOrder(order => order === "asc" ? "desc" : "asc")}
+          aria-label={`Current order ${sortOrder}, toggle sort order`}
+          style={{ ...selectStyle, cursor: "pointer" }}>
+          {sortOrder === "asc" ? "Ascending" : "Descending"}
+        </button>
+        {canExport && (
+          <a href={`${api.defaults.baseURL}/patients/export.csv?${new URLSearchParams({
+            ...(search ? { search } : {}),
+            ...(district ? { district } : {}),
+            ...(riskLevel ? { risk_level: riskLevel } : {}),
+          })}`}
+            style={{ ...selectStyle, color: "#93c5fd", textDecoration: "none", display: "inline-flex", alignItems: "center" }}>
+            Export filtered CSV
+          </a>
+        )}
       </div>
 
       {/* Result count */}
@@ -168,21 +226,22 @@ export default function Patients() {
         background: "#0f1623", borderRadius: 14,
         border: "1px solid rgba(255,255,255,0.07)", overflow: "hidden",
       }}>
+        <div style={{ overflowX: "auto" }}>
         {/* Header */}
         <div style={{
           display: "grid",
-          gridTemplateColumns: "1fr 1.5fr 1fr 1fr 1fr 1fr 1.5fr",
+          gridTemplateColumns: "1fr 1.5fr 1fr 1fr 1.5fr 0.8fr",
+          minWidth: 760,
           padding: "11px 20px",
           borderBottom: "1px solid rgba(255,255,255,0.06)",
           fontSize: 10, color: "#374151", letterSpacing: "1.5px", fontWeight: 600,
         }}>
           <span>PATIENT ID</span>
           <span>NAME</span>
+          <span>DOMAIN</span>
           <span>DISTRICT</span>
-          <span>HAEMOGLOBIN</span>
-          <span>SYSTOLIC BP</span>
-          <span>RISK</span>
-          <span>RISK REASON</span>
+          <span>HEALTH SCREENING</span>
+          <span>DETAILS</span>
         </div>
 
         {loading ? (
@@ -193,19 +252,27 @@ export default function Patients() {
           </div>
         ) : (
           records.map((r, i) => {
-            const reason = r.true_high_risk_reason && r.true_high_risk_reason !== "none"
-              ? (RISK_REASONS[r.true_high_risk_reason] || r.true_high_risk_reason.replace(/_/g, " "))
-              : "—";
-
             return (
               <div key={r.patient_id} style={{
                 display: "grid",
-                gridTemplateColumns: "1fr 1.5fr 1fr 1fr 1fr 1fr 1.5fr",
+                gridTemplateColumns: "1fr 1.5fr 1fr 1fr 1.5fr 0.8fr",
+                minWidth: 760,
                 padding: "12px 20px",
                 borderBottom: i < records.length - 1 ? "1px solid rgba(255,255,255,0.03)" : "none",
                 background: i % 2 === 0 ? "#0f1623" : "rgba(255,255,255,0.012)",
                 alignItems: "center",
+                cursor: "pointer",
               }}
+                role="button"
+                tabIndex={0}
+                aria-label={`Open patient details for ${r.name || r.patient_id}`}
+                onClick={() => setSelectedPatient(r.patient_id)}
+                onKeyDown={event => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    setSelectedPatient(r.patient_id);
+                  }
+                }}
                 onMouseEnter={e => e.currentTarget.style.background = "rgba(59,130,246,0.04)"}
                 onMouseLeave={e => e.currentTarget.style.background = i % 2 === 0 ? "#0f1623" : "rgba(255,255,255,0.012)"}
               >
@@ -215,21 +282,22 @@ export default function Patients() {
                 <span style={{ color: "#e2e8f0", fontSize: 13, fontWeight: 500 }}>
                   {r.name || "—"}
                 </span>
+                <span style={{ color: "#94a3b8", fontSize: 12, textTransform: "capitalize" }}>
+                  {r.domain || "—"}
+                </span>
                 <span style={{ color: "#6b7280", fontSize: 12 }}>{r.district}</span>
-                <span style={{ color: "white", fontSize: 13, fontWeight: 600 }}>
-                  {r.haemoglobin_gdl != null ? `${Number(r.haemoglobin_gdl).toFixed(2)} g/dL` : "—"}
-                </span>
-                <span style={{ color: "white", fontSize: 13, fontWeight: 600 }}>
-                  {r.systolic_bp != null ? `${Number(r.systolic_bp).toFixed(1)} mmHg` : "—"}
-                </span>
                 <span>
-                  <RiskBadge isHighRisk={r.predicted_high_risk === 1} score={r.maternal_risk_score} />
+                  <RiskBadge
+                    status={r.risk_assessment_status}
+                    isHighRisk={r.predicted_high_risk === 1}
+                  />
                 </span>
-                <span style={{ color: "#6b7280", fontSize: 12 }}>{reason}</span>
+                <span style={{ color: "#6b7280", fontSize: 12 }}>View details</span>
               </div>
             );
           })
         )}
+        </div>
       </div>
 
       {/* Pagination */}
