@@ -1,5 +1,11 @@
 import React, { useEffect, useState, useCallback } from "react";
 import api from "../api/client";
+import {
+  DOMAIN_SOURCE_FIELDS,
+  FINAL_VALUE_LABELS,
+  formatPatientValue,
+} from "../utils/patientValues";
+import { formatDateTime } from "../utils/formatDate";
 
 const CONFLICT_LABELS = {
   haemoglobin_conflict:    "Haemoglobin Level",
@@ -10,6 +16,40 @@ const CONFLICT_LABELS = {
   fundal_height_conflict:  "Fundal Height",
 };
 
+const OVERRIDE_FIELDS = {
+  haemoglobin_conflict: { key: "haemoglobin", label: "Haemoglobin (g/dL)", type: "number" },
+  blood_pressure_conflict: { key: "blood_pressure", label: "Systolic blood pressure (mmHg)", type: "number" },
+  blood_sugar_conflict: { key: "blood_sugar", label: "Fasting blood sugar (mg/dL)", type: "number" },
+  anc_visit_conflict: { key: "anc_visits", label: "ANC visits", type: "number" },
+  weight_conflict: { key: "weight", label: "Weight (kg)", type: "number" },
+  fundal_height_conflict: { key: "fundal_height", label: "Fundal height (cm)", type: "number" },
+  bmi_conflict: { key: "bmi", label: "BMI", type: "number" },
+  bp_diastolic_conflict: { key: "bp_diastolic", label: "Diastolic blood pressure", type: "number" },
+  bp_systolic_conflict: { key: "bp_systolic", label: "Systolic blood pressure", type: "number" },
+  child_height_conflict: { key: "child_height", label: "Child height (cm)", type: "number" },
+  child_weight_conflict: { key: "child_weight", label: "Child weight (kg)", type: "number" },
+  creatinine_conflict: { key: "creatinine", label: "Creatinine", type: "number" },
+  fasting_glucose_conflict: { key: "fasting_glucose", label: "Fasting glucose", type: "number" },
+  haz_conflict: { key: "haz", label: "Height-for-age z-score", type: "number" },
+  hba1c_conflict: { key: "hba1c", label: "HbA1c", type: "number" },
+  missed_doses_conflict: { key: "missed_doses", label: "Missed doses", type: "number" },
+  muac_conflict: { key: "muac", label: "Mid-upper arm circumference", type: "number" },
+  postprandial_glucose_conflict: { key: "postprandial_glucose", label: "Postprandial glucose", type: "number" },
+  waz_conflict: { key: "waz", label: "Weight-for-age z-score", type: "number" },
+  immunization_conflict_bcg_given: { key: "immunization_bcg_given", label: "BCG recorded", type: "boolean" },
+  immunization_conflict_dpt1_given: { key: "immunization_dpt1_given", label: "DPT 1 recorded", type: "boolean" },
+  immunization_conflict_dpt2_given: { key: "immunization_dpt2_given", label: "DPT 2 recorded", type: "boolean" },
+  immunization_conflict_dpt3_given: { key: "immunization_dpt3_given", label: "DPT 3 recorded", type: "boolean" },
+  immunization_conflict_hepatitis_b_given: { key: "immunization_hepatitis_b_given", label: "Hepatitis B recorded", type: "boolean" },
+  immunization_conflict_measles_given: { key: "immunization_measles_given", label: "Measles recorded", type: "boolean" },
+  immunization_conflict_mmr_given: { key: "immunization_mmr_given", label: "MMR recorded", type: "boolean" },
+  immunization_conflict_opv0_given: { key: "immunization_opv0_given", label: "OPV 0 recorded", type: "boolean" },
+  immunization_conflict_opv1_given: { key: "immunization_opv1_given", label: "OPV 1 recorded", type: "boolean" },
+  immunization_conflict_opv2_given: { key: "immunization_opv2_given", label: "OPV 2 recorded", type: "boolean" },
+  immunization_conflict_opv3_given: { key: "immunization_opv3_given", label: "OPV 3 recorded", type: "boolean" },
+  immunization_conflict_pentavalent_given: { key: "immunization_pentavalent_given", label: "Pentavalent recorded", type: "boolean" },
+};
+
 function humaniseConflicts(raw) {
   if (!raw || raw === "no_conflict") return "No Conflict";
   return raw.split(",")
@@ -17,39 +57,64 @@ function humaniseConflicts(raw) {
     .join(", ");
 }
 
-function ConflictModal({ item, onClose }) {
+function ConflictModal({ item, onClose, canResolve, onResolved }) {
   const [detail, setDetail]   = useState(null);
   const [loading, setLoading] = useState(true);
-  const handleResolve = async () => {
-  try {
-    await api.post(
-      `/conflicts/resolve/${item.patient_id}`,
-      {
-        resolved_by: "District Health Officer"
-      }
-    );
+  const [detailError, setDetailError] = useState("");
+  const [decision, setDecision] = useState("accept_bayesian");
+  const [reason, setReason] = useState("");
+  const [overrideValues, setOverrideValues] = useState({});
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
 
-    alert("Conflict resolved successfully");
-
-window.location.reload();
-  } catch (err) {
-    console.error(err);
-    alert("Failed to resolve conflict");
-  }
-};
+  const handleResolve = async event => {
+    event.preventDefault();
+    setSaving(true);
+    setSaveError("");
+    try {
+      const overrides = Object.fromEntries(
+        Object.entries(overrideValues)
+          .filter(([, value]) => value !== "")
+          .map(([field, value]) => [
+            field,
+            manualFields.find(candidate => candidate.key === field)?.type === "number"
+              ? Number(value)
+              : value,
+          ])
+      );
+      await api.post(`/conflicts/resolve/${item.patient_id}`, {
+        decision,
+        ...(decision === "manual_override" ? { reason } : {}),
+        overrides: decision === "manual_override" ? overrides : {},
+      });
+      await onResolved();
+    } catch (error) {
+      const message = error.response?.data?.detail;
+      setSaveError(typeof message === "string" ? message : "Could not save this decision. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   useEffect(() => {
     if (!item) return;
     setLoading(true);
+    setDetailError("");
     api.get(`/conflicts/${item.patient_id}`)
       .then(r => { setDetail(r.data); setLoading(false); })
-      .catch(() => setLoading(false));
+      .catch(error => {
+        setDetailError(error.response?.data?.detail || "Could not load patient source data. Please retry.");
+        setLoading(false);
+      });
   }, [item?.patient_id]);
 
   if (!item) return null;
-  const allFields = item.conflict_types && item.conflict_types !== "no_conflict"
-    ? item.conflict_types.split(",").map(f => CONFLICT_LABELS[f.trim()] || f.trim().replace(/_/g, " ").replace(/conflict/gi, "").trim())
+  const conflictKeys = item.conflict_types && item.conflict_types !== "no_conflict"
+    ? item.conflict_types.split(",").map(field => field.trim())
     : [];
+  const allFields = conflictKeys.map(field => CONFLICT_LABELS[field] || field.replace(/_/g, " ").replace(/conflict/gi, "").trim());
+  const manualFields = conflictKeys.map(field => OVERRIDE_FIELDS[field]).filter(Boolean);
+  const sourceFields = DOMAIN_SOURCE_FIELDS[String(detail?.domain || "").toLowerCase()] || [];
 
   return (
     <div onClick={onClose} style={{
@@ -68,11 +133,7 @@ window.location.reload();
               <span style={{
                 background: "rgba(255,255,255,0.08)", color: "#9ca3af",
                 fontSize: 12, fontWeight: 600, padding: "3px 10px", borderRadius: 6,
-              }}>{item.num_conflicts} Conflict{item.num_conflicts > 1 ? "s" : ""}</span>
-              <span style={{
-                background: item.num_conflicts >= 3 ? "#ef4444" : item.num_conflicts === 2 ? "#f59e0b" : "#10b981",
-                color: "white", fontSize: 12, fontWeight: 700, padding: "3px 10px", borderRadius: 6,
-              }}>{item.num_conflicts >= 3 ? "HIGH" : item.num_conflicts === 2 ? "MEDIUM" : "LOW"}</span>
+              }}>{item.num_conflicts} conflicting field{item.num_conflicts > 1 ? "s" : ""}</span>
             </div>
             <h2 style={{ fontSize: 20, fontWeight: 800, color: "white", margin: "0 0 4px" }}>{item.name}</h2>
             <p style={{ fontSize: 13, color: "#6b7280", margin: 0 }}>
@@ -98,17 +159,16 @@ window.location.reload();
             ))}
           </div>
         )}
-
         {loading ? (
           <div style={{ color: "#4b5563", textAlign: "center", padding: "32px 0" }}>Loading source data…</div>
         ) : detail?.sources ? (
           <>
             <div style={{ fontSize: 13, fontWeight: 600, color: "#9ca3af", marginBottom: 10 }}>
-              Values recorded by each cadre:
+              Values reported by each source
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 10, marginBottom: 20 }}>
               {detail.sources.map(s => (
-                <div key={s.cadre} style={{
+                <div key={s.source_record_id || s.cadre} style={{
                   background: "rgba(255,255,255,0.04)",
                   border: "1px solid rgba(255,255,255,0.08)",
                   borderRadius: 10, padding: 16,
@@ -119,20 +179,15 @@ window.location.reload();
                       background: "#1d4ed8", color: "#93c5fd",
                       fontSize: 10, fontWeight: 600,
                       padding: "2px 8px", borderRadius: 20,
-                    }}>Reliability: {(s.reliability * 100).toFixed(0)}%</span>
+                    }}>Weight: {s.reliability == null ? "—" : `${(s.reliability * 100).toFixed(0)}%`}</span>
                   </div>
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                    {[
-  { label: "Haemoglobin", val: `${s.haemoglobin} g/dL` },
-  { label: "Systolic BP", val: `${s.blood_pressure} mmHg` },
-  { label: "Blood Sugar", val: `${s.blood_sugar} mg/dL` },
-  { label: "ANC Visits", val: s.anc_visits },
-  { label: "Weight", val: `${s.weight} kg` },
-  { label: "Fundal Height", val: `${s.fundal_height} cm` },
-].map(({ label, val }) => (
-                      <div key={label} style={{ display: "flex", justifyContent: "space-between" }}>
-                        <span style={{ fontSize: 11, color: "#4b5563" }}>{label}</span>
-                        <span style={{ fontSize: 12, fontWeight: 600, color: "white" }}>{val}</span>
+                    {sourceFields.map(([field, label]) => (
+                      <div key={field} style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
+                        <span style={{ fontSize: 11, color: "#64748b" }}>{label}</span>
+                        <span style={{ fontSize: 12, fontWeight: 600, color: "white" }}>
+                          {formatPatientValue(field, s.values?.[field])}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -140,83 +195,218 @@ window.location.reload();
               ))}
             </div>
 
-            {/* Bayesian resolved */}
-            <div style={{
-              background: "rgba(59,130,246,0.06)",
-              border: "1px solid rgba(59,130,246,0.2)",
-              borderRadius: 10, padding: 16, marginBottom: 20,
-            }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: "#60a5fa", marginBottom: 10 }}>
-                ✦ Bayesian Resolved Values
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10 }}>
-                {[
-  { label: "Haemoglobin", val: `${detail.resolved_values.haemoglobin} g/dL` },
-  { label: "Systolic BP", val: `${detail.resolved_values.blood_pressure} mmHg` },
-  { label: "Blood Sugar", val: `${detail.resolved_values.blood_sugar} mg/dL` },
-  { label: "ANC Visits", val: detail.resolved_values.anc_visits },
-  { label: "Weight", val: `${detail.resolved_values.weight} kg` },
-  { label: "Fundal Height", val: `${detail.resolved_values.fundal_height} cm` },
-].map(({ label, val }) => (
-                  <div key={label} style={{ background: "rgba(255,255,255,0.04)", borderRadius: 8, padding: 12 }}>
-                    <div style={{ fontSize: 10, color: "#4b5563", marginBottom: 4 }}>{label}</div>
-                    <div style={{ fontSize: 15, fontWeight: 700, color: "white" }}>{val}</div>
+            {detail.review_decision && (
+              <div style={{
+                background: "rgba(192,132,252,0.07)",
+                border: "1px solid rgba(192,132,252,0.2)",
+                borderRadius: 10, padding: 14, marginBottom: 16,
+              }}>
+                <div style={{ color: "#c084fc", fontWeight: 700, fontSize: 12, marginBottom: 8 }}>
+                  Human review · {detail.review_decision.resolution_method}
+                </div>
+                {Object.keys(detail.review_decision.manual_overrides || {}).length > 0 && (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+                    {Object.entries(detail.review_decision.manual_overrides).map(([field, value]) => (
+                      <span key={field} style={{
+                        background: "rgba(255,255,255,0.05)", borderRadius: 6,
+                        padding: "6px 9px", color: "#e9d5ff", fontSize: 12,
+                      }}>
+                        {field.replaceAll("_", " ")}: {value}
+                      </span>
+                    ))}
                   </div>
-                ))}
+                )}
+                {detail.review_decision.reason && (
+                  <p style={{ color: "#cbd5e1", fontSize: 12, lineHeight: 1.5, margin: 0 }}>
+                    {detail.review_decision.reason}
+                  </p>
+                )}
+                <p style={{ color: "#64748b", fontSize: 11, margin: "8px 0 0" }}>
+                  Recorded by {detail.review_decision.resolved_by} · {formatDateTime(detail.review_decision.resolved_at)}
+                </p>
               </div>
-            </div>
+            )}
 
-            {/* Risk */}
+            {Object.entries(detail.resolved_values || {}).some(([field, value]) =>
+              FINAL_VALUE_LABELS[field] && value != null
+            ) && <div style={{
+              background: "rgba(255,255,255,0.03)",
+              border: "1px solid rgba(255,255,255,0.08)",
+              borderRadius: 10, padding: 16, marginBottom: 16,
+            }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: "#cbd5e1", marginBottom: 10 }}>
+                {detail.risk_assessment?.status === "pending_review" ? "Values for review" : "Reviewed values"}
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10 }}>
+                {Object.entries(detail.resolved_values || {})
+                  .filter(([field, value]) => FINAL_VALUE_LABELS[field] && value != null)
+                  .map(([field, value]) => (
+                    <div key={field} style={{ background: "rgba(255,255,255,0.04)", borderRadius: 8, padding: 10 }}>
+                      <div style={{ fontSize: 10, color: "#64748b", marginBottom: 4 }}>{FINAL_VALUE_LABELS[field]}</div>
+                      <div style={{ fontSize: 14, fontWeight: 700, color: "white" }}>{formatPatientValue(field, value)}</div>
+                    </div>
+                  ))}
+              </div>
+            </div>}
+
             <div style={{
-              background: detail.predicted_high_risk ? "rgba(239,68,68,0.08)" : "rgba(16,185,129,0.08)",
-              border: `1px solid ${detail.predicted_high_risk ? "rgba(239,68,68,0.2)" : "rgba(16,185,129,0.2)"}`,
+              background: detail.risk_assessment?.status === "assessed"
+                ? (detail.risk_assessment.flagged_high ? "rgba(239,68,68,0.08)" : "rgba(16,185,129,0.08)")
+                : "rgba(148,163,184,0.06)",
+              border: `1px solid ${detail.risk_assessment?.status === "assessed"
+                ? (detail.risk_assessment.flagged_high ? "rgba(239,68,68,0.2)" : "rgba(16,185,129,0.2)")
+                : "rgba(148,163,184,0.18)"}`,
               borderRadius: 10, padding: 14,
               display: "flex", justifyContent: "space-between", alignItems: "center",
             }}>
               <div>
-                <div style={{ fontSize: 11, color: "#4b5563", marginBottom: 4 }}>MATERNAL RISK</div>
-                <div style={{ fontSize: 14, fontWeight: 700, color: detail.predicted_high_risk ? "#ef4444" : "#10b981" }}>
-                  {detail.predicted_high_risk ? "⚠ High Risk" : "✓ Normal Risk"}
+                <div style={{ fontSize: 11, color: "#94a3b8", marginBottom: 4 }}>
+                  HEALTH RISK SCREENING
+                </div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: "#e2e8f0" }}>
+                  {detail.risk_assessment?.status === "pending_review"
+                    ? "Review the conflicting values before screening"
+                    : detail.risk_assessment?.status === "insufficient_data"
+                      ? "Not assessed — required health information is missing"
+                      : detail.risk_assessment?.flagged_high
+                        ? "Potential health risks identified"
+                        : "No health risk indicators identified"}
                 </div>
               </div>
-              <div style={{ textAlign: "right" }}>
-                <div style={{ fontSize: 11, color: "#4b5563", marginBottom: 4 }}>RISK SCORE</div>
-                <div style={{ fontSize: 22, fontWeight: 800, color: "white" }}>{detail.risk_score}</div>
-              </div>
             </div>
-            <div
-  style={{
-    display: "flex",
-    justifyContent: "flex-end",
-    marginTop: 20,
-  }}
->
-  <button
-    onClick={handleResolve}
-    style={{
-      background: "#2563eb",
-      color: "white",
-      border: "none",
-      borderRadius: 8,
-      padding: "10px 18px",
-      fontSize: 13,
-      fontWeight: 600,
-      cursor: "pointer",
-    }}
-  >
-    Accept Bayesian Resolution
-  </button>
-</div>
+            {detail.risk_assessment?.signals?.length > 0 && (
+              <ul style={{ margin: "8px 0 16px", paddingLeft: 20, color: "#fbbf24", fontSize: 12, lineHeight: 1.6 }}>
+                {detail.risk_assessment.signals.map(signal => (
+                  <li key={signal.key}>{signal.label}</li>
+                ))}
+              </ul>
+            )}
+            <p style={{ color: "#64748b", fontSize: 11, lineHeight: 1.5, marginTop: 8 }}>
+              Screening indicators support review and are not a diagnosis.
+            </p>
+            {canResolve && (
+              <form onSubmit={handleResolve} style={{
+                marginTop: 20, paddingTop: 18,
+                borderTop: "1px solid rgba(255,255,255,0.08)",
+              }}>
+                <h3 style={{ color: "white", fontSize: 14, marginBottom: 10 }}>
+                  Record review decision
+                </h3>
+                <label htmlFor="review-decision" style={{ display: "block", color: "#9ca3af", fontSize: 12, marginBottom: 6 }}>
+                  Decision
+                </label>
+                <select
+                  id="review-decision"
+                  value={decision}
+                  onChange={event => setDecision(event.target.value)}
+                  style={{
+                    width: "100%", padding: 10, marginBottom: 14,
+                    color: "white", background: "#090d14",
+                    border: "1px solid rgba(255,255,255,0.12)", borderRadius: 7,
+                  }}
+                >
+                  <option value="accept_bayesian">Accept proposed values</option>
+                  <option value="manual_override" disabled={manualFields.length === 0}>
+                    Enter manually reviewed values
+                  </option>
+                </select>
+                <p style={{ color: "#94a3b8", fontSize: 12, lineHeight: 1.5, marginBottom: 14 }}>
+                  Choose manual correction only when you have verified the value against a source record.
+                </p>
+                {decision === "manual_override" && (
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12, marginBottom: 14 }}>
+                    {manualFields.map(({ key, label, type }) => (
+                        <label key={key} style={{ color: "#9ca3af", fontSize: 12 }}>
+                          {label}
+                          {type === "boolean" ? (
+                            <select
+                              value={overrideValues[key] || ""}
+                              onChange={event => setOverrideValues(values => ({
+                                ...values,
+                                [key]: event.target.value,
+                              }))}
+                              style={{
+                                display: "block", width: "100%", padding: 9, marginTop: 5,
+                                color: "white", background: "#090d14",
+                                border: "1px solid rgba(255,255,255,0.12)", borderRadius: 7,
+                              }}
+                            >
+                              <option value="">Select value</option>
+                              <option value="yes">Yes</option>
+                              <option value="no">No</option>
+                              <option value="unknown">Unknown</option>
+                            </select>
+                          ) : (
+                            <input
+                              type="number"
+                              step="any"
+                              value={overrideValues[key] || ""}
+                              onChange={event => setOverrideValues(values => ({
+                                ...values,
+                                [key]: event.target.value,
+                              }))}
+                              style={{
+                                display: "block", width: "100%", padding: 9, marginTop: 5,
+                                color: "white", background: "#090d14",
+                                border: "1px solid rgba(255,255,255,0.12)", borderRadius: 7,
+                              }}
+                            />
+                          )}
+                        </label>
+                    ))}
+                  </div>
+                )}
+                {decision === "manual_override" && (
+                  <>
+                    <label htmlFor="review-reason" style={{ display: "block", color: "#9ca3af", fontSize: 12, marginBottom: 6 }}>
+                      Reason for correction (required)
+                    </label>
+                    <textarea
+                      id="review-reason"
+                      minLength={10}
+                      maxLength={1000}
+                      required
+                      value={reason}
+                      onChange={event => setReason(event.target.value)}
+                      placeholder="Enter the source used to verify this correction"
+                      rows={3}
+                      style={{
+                        width: "100%", resize: "vertical", padding: 10, marginBottom: 10,
+                        color: "white", background: "#090d14",
+                        border: "1px solid rgba(255,255,255,0.12)", borderRadius: 7,
+                      }}
+                    />
+                  </>
+                )}
+                {saveError && <p role="alert" style={{ color: "#fca5a5", fontSize: 12, marginBottom: 10 }}>{saveError}</p>}
+                <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                  <button
+                    type="submit"
+                    disabled={saving || (decision === "manual_override" && reason.trim().length < 10)}
+                    style={{
+                      background: saving ? "#1e40af" : "#2563eb",
+                      color: "white", border: "none", borderRadius: 8,
+                      padding: "10px 18px", fontSize: 13, fontWeight: 600,
+                      cursor: saving ? "wait" : "pointer",
+                    }}
+                  >
+                    {saving ? "Saving decision…" : "Save review decision"}
+                  </button>
+                </div>
+              </form>
+            )}
           </>
         ) : (
-          <div style={{ color: "#ef4444", fontSize: 13 }}>Could not load source data.</div>
+          <div role="alert" style={{ color: "#ef4444", fontSize: 13 }}>
+            {detailError || "Could not load source data."}
+          </div>
         )}
       </div>
     </div>
   );
 }
 
-export default function Conflicts() {
+export default function Conflicts({ canResolve = false, canExport = false, onQueueChanged = () => Promise.resolve() }) {
   const [records,    setRecords]    = useState([]);
   const [total,      setTotal]      = useState(0);
   const [loading,    setLoading]    = useState(true);
@@ -231,6 +421,7 @@ export default function Conflicts() {
   const [district,     setDistrict]     = useState("");
   const [conflictType, setConflictType] = useState("");
   const [hasConflict,  setHasConflict]  = useState("true"); // default: show conflicts only
+  const [highRiskOnly, setHighRiskOnly] = useState(false);
   const [page,         setPage]         = useState(1);
   const LIMIT = 50;
 
@@ -241,6 +432,7 @@ export default function Conflicts() {
     if (district)     params.set("district",     district);
     if (conflictType) params.set("conflict_type", conflictType);
     if (hasConflict !== "") params.set("has_conflict", hasConflict);
+    if (highRiskOnly) params.set("high_risk_only", "true");
     params.set("page",  page);
     params.set("limit", LIMIT);
 
@@ -251,7 +443,7 @@ export default function Conflicts() {
         setLoading(false);
       })
       .catch(() => { setError(true); setLoading(false); });
-  }, [search, district, conflictType, hasConflict, page]);
+  }, [search, district, conflictType, hasConflict, highRiskOnly, page]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
@@ -294,7 +486,18 @@ export default function Conflicts() {
 
   return (
     <>
-      {selected && <ConflictModal item={selected} onClose={() => setSelected(null)} />}
+      {selected && (
+        <ConflictModal
+          item={selected}
+          onClose={() => setSelected(null)}
+          canResolve={canResolve}
+          onResolved={async () => {
+            setSelected(null);
+            fetchData();
+            await onQueueChanged();
+          }}
+        />
+      )}
 
       <div>
         {/* Header */}
@@ -307,6 +510,16 @@ export default function Conflicts() {
               Showing <strong style={{ color: "white" }}>{records.length}</strong> of{" "}
               <strong style={{ color: "white" }}>{total}</strong> records
             </div>
+            {canExport && (
+              <a href={`${api.defaults.baseURL}/conflicts/export.csv?${new URLSearchParams({
+                ...(search ? { search } : {}),
+                ...(district ? { district } : {}),
+                ...(conflictType ? { conflict_type: conflictType } : {}),
+              })}`}
+                style={{ color: "#93c5fd", fontSize: 12, textDecoration: "none", marginRight: 10 }}>
+                Export queue CSV
+              </a>
+            )}
           </div>
           <button
             onClick={() => setShowFilter(!showFilter)}
@@ -368,6 +581,11 @@ export default function Conflicts() {
                   {districts.map(d => <option key={d} value={d}>{d}</option>)}
                 </select>
               </div>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, color: "#cbd5e1", fontSize: 13, marginTop: 14 }}>
+                <input type="checkbox" checked={highRiskOnly}
+                  onChange={event => { setHighRiskOnly(event.target.checked); setPage(1); }} />
+                Include only records currently flagged high risk by the model (decision support)
+              </label>
 
               {/* Conflict type */}
               <div>
@@ -471,7 +689,7 @@ export default function Conflicts() {
                           fontSize: 12, fontWeight: 600, cursor: "pointer",
                         }}
                       >
-                        Resolve
+                        {canResolve ? "Resolve" : "Review"}
                       </button>
                     )}
                   </span>

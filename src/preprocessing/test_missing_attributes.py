@@ -1,4 +1,4 @@
-from entity_resolution import composite_score
+from src.preprocessing.entity_resolution import composite_score
 
 
 def test_missing_attribute_does_not_become_zero_score():

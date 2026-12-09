@@ -1,6 +1,11 @@
 import React, { useEffect, useState } from "react";
 import api from "../api/client";
 import {
+  DOMAIN_SOURCE_FIELDS,
+  FINAL_VALUE_LABELS,
+  formatPatientValue,
+} from "../utils/patientValues";
+import {
   PieChart, Pie, Cell, ResponsiveContainer, Tooltip,
   BarChart, Bar, XAxis, YAxis, CartesianGrid,
 } from "recharts";
@@ -42,10 +47,7 @@ function primaryConflict(types) {
   return CONFLICT_LABELS[first] || first.replace(/_/g, " ").replace(/\bconflict\b/gi, "").trim();
 }
 
-function ConflictCard({ item, index, onClick }) {
-  const priority = item.num_conflicts >= 3 ? "HIGH" : item.num_conflicts === 2 ? "MEDIUM" : "LOW";
-  const priorityColor = { HIGH: "#ef4444", MEDIUM: "#f59e0b", LOW: "#10b981" }[priority];
-
+function ConflictCard({ item, onClick }) {
   return (
     <div
       onClick={() => onClick(item)}
@@ -64,12 +66,11 @@ function ConflictCard({ item, index, onClick }) {
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <span style={{ fontSize: 12, color: "#4b5563", fontWeight: 600 }}>{item.patient_id}</span>
           <span style={{
-            background: priorityColor, color: "white",
+            background: "rgba(96,165,250,0.15)", color: "#93c5fd",
             fontSize: 10, fontWeight: 700,
             padding: "2px 8px", borderRadius: 4,
-          }}>{priority}</span>
+          }}>{item.num_conflicts} fields</span>
         </div>
-        <span style={{ fontSize: 11, color: "#4b5563" }}>{item.num_conflicts} field{item.num_conflicts > 1 ? "s" : ""}</span>
       </div>
 
       <div style={{ fontSize: 15, fontWeight: 700, color: "white", marginBottom: 4 }}>{item.name}</div>
@@ -100,15 +101,21 @@ function ConflictCard({ item, index, onClick }) {
 }
 
 /* ── Conflict Detail Modal — calls real /conflicts/{patient_id} ── */
-function ConflictModal({ item, onClose }) {
+function ConflictModal({ item, onClose, setPage }) {
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [detailError, setDetailError] = useState("");
 
   useEffect(() => {
     if (!item) return;
+    setLoading(true);
+    setDetailError("");
     api.get(`/conflicts/${item.patient_id}`)
       .then(r => { setDetail(r.data); setLoading(false); })
-      .catch(() => setLoading(false));
+      .catch(error => {
+        setDetailError(error.response?.data?.detail || "Could not load patient source data. Please retry.");
+        setLoading(false);
+      });
   }, [item]);
 
   if (!item) return null;
@@ -119,6 +126,7 @@ function ConflictModal({ item, onClose }) {
         return CONFLICT_LABELS[key] || key.replace(/_/g, " ").replace(/conflict/gi, "").trim();
       })
     : [];
+  const sourceFields = DOMAIN_SOURCE_FIELDS[String(detail?.domain || "").toLowerCase()] || [];
 
   return (
     <div onClick={onClose} style={{
@@ -140,13 +148,7 @@ function ConflictModal({ item, onClose }) {
                 background: "rgba(255,255,255,0.08)", color: "#9ca3af",
                 fontSize: 12, fontWeight: 600, padding: "3px 10px", borderRadius: 6,
               }}>
-                {item.num_conflicts} Conflict{item.num_conflicts > 1 ? "s" : ""}
-              </span>
-              <span style={{
-                background: item.num_conflicts >= 3 ? "#ef4444" : item.num_conflicts === 2 ? "#f59e0b" : "#10b981",
-                color: "white", fontSize: 12, fontWeight: 700, padding: "3px 10px", borderRadius: 6,
-              }}>
-                {item.num_conflicts >= 3 ? "HIGH" : item.num_conflicts === 2 ? "MEDIUM" : "LOW"}
+                {item.num_conflicts} conflicting field{item.num_conflicts > 1 ? "s" : ""}
               </span>
             </div>
             <h2 style={{ fontSize: 20, fontWeight: 800, color: "white", margin: "0 0 4px" }}>
@@ -176,18 +178,17 @@ function ConflictModal({ item, onClose }) {
             ))}
           </div>
         )}
-
-        {/* Source values from real backend */}
+        {/* Source values from the loaded records */}
         {loading ? (
           <div style={{ color: "#4b5563", textAlign: "center", padding: "24px 0" }}>Loading source data…</div>
         ) : detail?.sources ? (
           <>
             <div style={{ fontSize: 13, fontWeight: 600, color: "#9ca3af", marginBottom: 10 }}>
-              Values reported by each source cadre:
+              Values reported by each source
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 10, marginBottom: 20 }}>
               {detail.sources.map(s => (
-                <div key={s.cadre} style={{
+                <div key={s.source_record_id || s.cadre} style={{
                   background: "rgba(255,255,255,0.04)",
                   border: "1px solid rgba(255,255,255,0.08)",
                   borderRadius: 10, padding: 16,
@@ -199,18 +200,16 @@ function ConflictModal({ item, onClose }) {
                       fontSize: 10, fontWeight: 600,
                       padding: "2px 8px", borderRadius: 20,
                     }}>
-                      Reliability: {(s.reliability * 100).toFixed(0)}%
+                      Weight: {s.reliability == null ? "—" : `${(s.reliability * 100).toFixed(0)}%`}
                     </span>
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                    {[
-                      { label: "Haemoglobin", val: `${s.haemoglobin} g/dL` },
-                      { label: "Systolic BP",  val: `${s.blood_pressure} mmHg` },
-                      { label: "Blood Sugar",  val: `${s.blood_sugar} mg/dL` },
-                    ].map(({ label, val }) => (
-                      <div key={label}>
-                        <div style={{ fontSize: 10, color: "#4b5563", marginBottom: 2 }}>{label}</div>
-                        <div style={{ fontSize: 13, fontWeight: 600, color: "white" }}>{val}</div>
+                    {sourceFields.map(([field, label]) => (
+                      <div key={field}>
+                        <div style={{ fontSize: 10, color: "#64748b", marginBottom: 2 }}>{label}</div>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: "white" }}>
+                          {formatPatientValue(field, s.values?.[field])}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -218,93 +217,76 @@ function ConflictModal({ item, onClose }) {
               ))}
             </div>
 
-            {/* Bayesian resolved values */}
-            <div style={{
-              background: "rgba(59,130,246,0.06)",
-              border: "1px solid rgba(59,130,246,0.2)",
-              borderRadius: 10, padding: 16, marginBottom: 20,
-            }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: "#60a5fa", marginBottom: 10 }}>
-                ✦ Bayesian Resolved Values (weighted by source reliability)
+            {Object.entries(detail.resolved_values || {}).some(([field, value]) =>
+              FINAL_VALUE_LABELS[field] && value != null
+            ) && (
+              <div style={{
+                background: "rgba(255,255,255,0.03)",
+                border: "1px solid rgba(255,255,255,0.08)",
+                borderRadius: 10, padding: 14, marginBottom: 16,
+              }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: "#cbd5e1", marginBottom: 10 }}>
+                  {detail.risk_assessment?.status === "pending_review" ? "Values for review" : "Reviewed values"}
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
+                  {Object.entries(detail.resolved_values || {})
+                    .filter(([field, value]) => FINAL_VALUE_LABELS[field] && value != null)
+                    .map(([field, value]) => (
+                      <div key={field} style={{ background: "rgba(255,255,255,0.04)", borderRadius: 7, padding: 9 }}>
+                        <div style={{ fontSize: 10, color: "#64748b", marginBottom: 3 }}>{FINAL_VALUE_LABELS[field]}</div>
+                        <div style={{ fontSize: 13, fontWeight: 700, color: "white" }}>{formatPatientValue(field, value)}</div>
+                      </div>
+                    ))}
+                </div>
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12 }}>
-                {[
-                  { label: "Haemoglobin",  val: `${detail.resolved_values.haemoglobin} g/dL` },
-                  { label: "Systolic BP",   val: `${detail.resolved_values.blood_pressure} mmHg` },
-                  { label: "Blood Sugar",   val: `${detail.resolved_values.blood_sugar} mg/dL` },
-                ].map(({ label, val }) => (
-                  <div key={label} style={{
-                    background: "rgba(255,255,255,0.04)", borderRadius: 8, padding: 12,
-                  }}>
-                    <div style={{ fontSize: 10, color: "#4b5563", marginBottom: 4 }}>{label}</div>
-                    <div style={{ fontSize: 16, fontWeight: 700, color: "white" }}>{val}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            )}
 
-            {/* Risk */}
             <div style={{
-              background: detail.predicted_high_risk ? "rgba(239,68,68,0.08)" : "rgba(16,185,129,0.08)",
-              border: `1px solid ${detail.predicted_high_risk ? "rgba(239,68,68,0.2)" : "rgba(16,185,129,0.2)"}`,
+              background: detail.risk_assessment?.status === "assessed"
+                ? (detail.risk_assessment.flagged_high ? "rgba(239,68,68,0.08)" : "rgba(16,185,129,0.08)")
+                : "rgba(148,163,184,0.06)",
+              border: `1px solid ${detail.risk_assessment?.status === "assessed"
+                ? (detail.risk_assessment.flagged_high ? "rgba(239,68,68,0.2)" : "rgba(16,185,129,0.2)")
+                : "rgba(148,163,184,0.18)"}`,
               borderRadius: 10, padding: 14, marginBottom: 20,
               display: "flex", justifyContent: "space-between", alignItems: "center",
             }}>
-              <div
-  style={{
-    display: "flex",
-    justifyContent: "flex-end",
-    marginTop: 20,
-  }}
->
-  <button
-  onClick={() => {
-    localStorage.setItem(
-      "selectedConflictPatient",
-      item.patient_id
-    );
-
-    setPage("conflicts");
-  }}
->
-  Open in Conflict Queue
-</button>
-</div>
               <div>
-                <div style={{ fontSize: 11, color: "#4b5563", marginBottom: 4 }}>MATERNAL RISK PREDICTION</div>
-                <div style={{ fontSize: 15, fontWeight: 700, color: detail.predicted_high_risk ? "#ef4444" : "#10b981" }}>
-                  {detail.predicted_high_risk ? "⚠ High Risk" : "✓ Normal Risk"}
+                <div style={{ fontSize: 11, color: "#94a3b8", marginBottom: 4 }}>
+                  HEALTH RISK SCREENING
+                </div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: "#e2e8f0" }}>
+                  {detail.risk_assessment?.status === "pending_review"
+                    ? "Review the conflicting values before screening"
+                    : detail.risk_assessment?.status === "insufficient_data"
+                      ? "Not assessed — required health information is missing"
+                      : detail.risk_assessment?.flagged_high
+                        ? "Potential health risks identified"
+                        : "No health risk indicators identified"}
                 </div>
               </div>
-              <div style={{ textAlign: "right" }}>
-                <div style={{ fontSize: 11, color: "#4b5563", marginBottom: 4 }}>RISK SCORE</div>
-                <div style={{ fontSize: 22, fontWeight: 800, color: "white" }}>{detail.risk_score}</div>
-              </div>
+            </div>
+            <p style={{ color: "#64748b", fontSize: 11, lineHeight: 1.5, marginTop: 8 }}>
+              Screening indicators are for review and are not a diagnosis.
+            </p>
+            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  localStorage.setItem("selectedConflictPatient", item.patient_id);
+                  setPage("conflicts");
+                }}
+                style={{ padding: "8px 12px", color: "white", background: "#1d4ed8", border: 0, borderRadius: 7, cursor: "pointer" }}
+              >
+                Open in Conflict Queue
+              </button>
             </div>
 
-            {/* What supervisor should do */}
-            <div style={{
-              background: "rgba(255,255,255,0.03)",
-              border: "1px solid rgba(255,255,255,0.07)",
-              borderRadius: 10, padding: 14,
-            }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: "#9ca3af", marginBottom: 6 }}>
-                What should you do?
-              </div>
-              <p style={{ fontSize: 13, color: "#6b7280", margin: "0 0 10px", lineHeight: "1.6" }}>
-                The system has already applied <strong style={{ color: "#e2e8f0" }}>Bayesian resolution</strong> — 
-                weighting values from higher-reliability sources (PHC 97%, ANM 90%) over lower ones (ASHA 65%).
-                The resolved values above are what the pipeline has accepted.
-              </p>
-              <p style={{ fontSize: 13, color: "#6b7280", margin: 0, lineHeight: "1.6" }}>
-                If you have ground-truth knowledge — for example, a physical register, lab report, or direct 
-                communication with the field worker — you can override by contacting the relevant cadre 
-                and updating their source record. This will be reflected in the next pipeline run.
-              </p>
-            </div>
           </>
         ) : (
-          <div style={{ color: "#ef4444", fontSize: 13 }}>Could not load source data for this patient.</div>
+          <div role="alert" style={{ color: "#ef4444", fontSize: 13 }}>
+            {detailError || "Could not load source data for this patient."}
+          </div>
         )}
       </div>
     </div>
@@ -355,19 +337,20 @@ export default function Dashboard({ setPage }) {
     : null;
 
   const pieData = [
-    { name: "High Risk", value: patients?.high_risk_patients || 0 },
-    { name: "Normal",    value: patients?.normal_patients    || 0 },
+    { name: "High rule flag", value: patients?.high_risk_patients || 0 },
+    { name: "No high rule flag", value: patients?.normal_patients || 0 },
+    { name: "Not assessed", value: patients?.risk_not_assessed_patients || 0 },
   ];
 
   const barData = [
     { name: "Analysed",   value: conflictSum?.patients_analysed       || 0 },
     { name: "Conflicts",  value: conflictSum?.patients_with_conflicts  || 0 },
-    { name: "High Risk",  value: patients?.high_risk_patients          || 0 },
+    { name: "High rule flag", value: patients?.high_risk_patients || 0 },
   ];
 
   return (
     <>
-      {selected && <ConflictModal item={selected} onClose={() => setSelected(null)} />}
+      {selected && <ConflictModal item={selected} onClose={() => setSelected(null)} setPage={setPage} />}
 
       <div style={{ width: "100%" }}>
         {/* KPI row — all real backend values */}
@@ -376,7 +359,6 @@ export default function Dashboard({ setPage }) {
             label="TOTAL PATIENTS"
             value={patients?.total_patients}
             color="#3b82f6"
-            sub="Karnataka maternal cohort"
           />
           <KpiCard
   label="RESOLVED CONFLICTS"
@@ -398,19 +380,25 @@ export default function Dashboard({ setPage }) {
           />
         </div>
 
-        {/* Second row: High risk + normal */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 14, marginBottom: 24 }}>
+        {/* Risk flags are shown only for assessed final records. */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 14, marginBottom: 24 }}>
           <KpiCard
-            label="HIGH RISK MOTHERS"
+            label="POTENTIAL INDICATORS"
             value={patients?.high_risk_patients}
             color="#ef4444"
-            sub="Predicted by maternal risk model"
+            sub="Prototype screening; not a diagnosis"
           />
           <KpiCard
-            label="NORMAL RISK"
+            label="NO INDICATORS IDENTIFIED"
             value={patients?.normal_patients}
             color="#10b981"
-            sub="No high-risk indicators"
+            sub="Does not establish absence of disease"
+          />
+          <KpiCard
+            label="SCREENING NOT AVAILABLE"
+            value={patients?.risk_not_assessed_patients}
+            color="#94a3b8"
+            sub="Pending review or required data missing"
           />
         </div>
 
@@ -464,19 +452,18 @@ export default function Dashboard({ setPage }) {
 
           {/* Source Reliability panel */}
           <div style={{ ...card, padding: 24 }}>
-            <div style={{ fontSize: 14, fontWeight: 700, color: "white", marginBottom: 4 }}>Source Reliability</div>
+            <div style={{ fontSize: 14, fontWeight: 700, color: "white", marginBottom: 4 }}>Source Weights</div>
             <p style={{ fontSize: 11, color: "#4b5563", margin: "0 0 20px" }}>
-              Mean reliability score per cadre (Bayesian weights)
+              Mean assigned model weight; not measured accuracy
             </p>
             <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-              {reliability.map((r, i) => {
+              {reliability.map(r => {
                 const meta = SOURCE_META[r.cadre] || { name: r.cadre, color: "#3b82f6" };
                 const pct  = (r.source_reliability * 100).toFixed(1);
                 return (
                   <div key={r.cadre}>
                     <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                        <span style={{ fontSize: 11, color: "#4b5563", fontWeight: 700 }}>#{i + 1}</span>
                         <span style={{ fontSize: 13, color: "white", fontWeight: 600 }}>{meta.name}</span>
                       </div>
                       <span style={{ fontSize: 13, color: meta.color, fontWeight: 700 }}>{pct}%</span>
@@ -498,21 +485,25 @@ export default function Dashboard({ setPage }) {
         {/* Charts */}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
           <div style={{ ...card, padding: 24 }}>
-            <div style={{ fontSize: 14, fontWeight: 600, color: "#e2e8f0", marginBottom: 4 }}>Risk Distribution</div>
+            <div style={{ fontSize: 14, fontWeight: 600, color: "#e2e8f0", marginBottom: 4 }}>Post-review risk-indicator flags</div>
             <p style={{ fontSize: 11, color: "#4b5563", margin: "0 0 16px" }}>
-              {patients?.high_risk_patients} high risk · {patients?.normal_patients} normal
+              {patients?.high_risk_patients} high rule flags · {patients?.normal_patients} no high flag · {patients?.risk_not_assessed_patients} not assessed
             </p>
             <ResponsiveContainer width="100%" height={200}>
               <PieChart>
                 <Pie data={pieData} dataKey="value" outerRadius={75} innerRadius={40}
                   label={({ name, percent }) => `${(percent * 100).toFixed(0)}%`} labelLine={false}>
-                  <Cell fill="#ef4444" /><Cell fill="#10b981" />
+                  <Cell fill="#ef4444" /><Cell fill="#10b981" /><Cell fill="#94a3b8" />
                 </Pie>
                 <Tooltip contentStyle={{ background: "#1e293b", border: "1px solid #334155", borderRadius: 8, color: "white", fontSize: 12 }} />
               </PieChart>
             </ResponsiveContainer>
             <div style={{ display: "flex", gap: 16, justifyContent: "center" }}>
-              {[{ l: "High Risk", c: "#ef4444" }, { l: "Normal", c: "#10b981" }].map(x => (
+              {[
+                { l: "High rule flag", c: "#ef4444" },
+                { l: "No high flag", c: "#10b981" },
+                { l: "Not assessed", c: "#94a3b8" },
+              ].map(x => (
                 <div key={x.l} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "#6b7280" }}>
                   <div style={{ width: 8, height: 8, borderRadius: "50%", background: x.c }} />{x.l}
                 </div>
@@ -521,9 +512,9 @@ export default function Dashboard({ setPage }) {
           </div>
 
           <div style={{ ...card, padding: 24 }}>
-            <div style={{ fontSize: 14, fontWeight: 600, color: "#e2e8f0", marginBottom: 4 }}>Pipeline Overview</div>
+            <div style={{ fontSize: 14, fontWeight: 600, color: "#e2e8f0", marginBottom: 4 }}>Dataset snapshot</div>
             <p style={{ fontSize: 11, color: "#4b5563", margin: "0 0 16px" }}>
-              {conflictSum?.patients_analysed} analysed · {conflictSum?.patients_with_conflicts} with conflicts · {patients?.high_risk_patients} high risk
+              {conflictSum?.patients_analysed} analysed · {conflictSum?.patients_with_conflicts} with conflicts · {patients?.high_risk_patients} post-review high rule flags
             </p>
             <ResponsiveContainer width="100%" height={200}>
               <BarChart data={barData} barSize={40}>

@@ -60,7 +60,7 @@ health-conflict-detection/
 │   └── configs/                # Model hyperparameter configs
 ├── notebooks/                  # EDA and experiment notebooks
 ├── api/                        # FastAPI service layer
-├── dashboard/                  # Streamlit monitoring dashboard
+├── dashboard/                  # React dashboard
 ├── tests/                      # Unit and integration tests
 ├── docs/                       # Architecture and API documentation
 ├── scripts/                    # CLI scripts (generate, train, evaluate)
@@ -71,29 +71,30 @@ health-conflict-detection/
 
 ## Quickstart
 
-```bash
-# 1. Clone repo
-git clone https://github.com/YOUR_USERNAME/health-conflict-detection.git
-cd health-conflict-detection
+The repository includes processed **synthetic** CSV data; running the generator or pipeline is not required for local use and may replace generated artifacts. On Windows, follow the PowerShell setup and two-terminal run commands in [Authentication and access control](docs/authentication.md). For tests and production deployment configuration, see that document too.
 
-# 2. Install dependencies
-pip install -r requirements.txt
+The API serves `/health/live` and `/health/ready` for process and dataset readiness checks. `DATA_PROCESSED_DIR` can point to a mounted copy of the same synthetic processed files; the API does not require real patient data.
 
-# 3. Generate synthetic dataset
-python scripts/generate_dataset.py --n_patients 50000 --output data/synthetic/
+The dashboard requires staff login. Accounts are managed through the authenticated API; see [Authentication and access control](docs/authentication.md) for role permissions, password reset, session behavior, deployment requirements, and the audited conflict-review workflow. Admins and clinicians can accept model-weighted reconciliation or enter manual overrides with a required reason. The dashboard screens and API enforce role permissions, but clinical/model outputs remain decision support and require human review.
 
-# 4. Run preprocessing pipeline
-python scripts/run_pipeline.py --config configs/pipeline.yaml
+## Review operations
 
-# 5. Train conflict detection model
-python scripts/train_model.py --config configs/model_config.yaml
+The authenticated dashboard provides patient source provenance and recorded review history, a conflict queue with search/risk filters, workload reminders, CSV exports, monthly review-log summaries, and an admin area for staff accounts and read-only dataset-derived location/cadre references. Data-quality review reports missing source fields and repeated source record IDs; it does not edit upstream records. For details and limitations, see [Authentication and access control](docs/authentication.md).
 
-# 6. Launch API
-uvicorn api.main:app --reload
+Analytics are calculated from the currently loaded dataset and saved review log. Historical charts contain only recorded review decisions; the project does not retain historical model outputs or patient outcomes. Source-reliability values are assigned model weights, not measured source accuracy. Conflict count is a record-reconciliation workload measure, not disease risk. Patient risk indicators are recalculated from final record values after conflicts are reviewed; they are synthetic-data prototype rules, not diagnoses, validated predictions, or a basis for care or resource eligibility. Missing required inputs suppress the score rather than being treated as proof of low risk.
 
-# 7. Launch dashboard
-streamlit run dashboard/app.py
+## Validation
+
+Run the API test suite and build the dashboard from the repository root:
+
+```powershell
+python -m pytest -q
+npm --prefix dashboard ci
+npm --prefix dashboard run build
+python -m compileall -q api src tests
 ```
+
+GitHub Actions runs the Python tests and dashboard build on pushes and pull requests.
 
 ---
 
@@ -137,7 +138,7 @@ streamlit run dashboard/app.py
 - **ML**: scikit-learn, XGBoost, LightGBM, FAISS (vector similarity)
 - **Data**: pandas, numpy, faker, scipy
 - **API**: FastAPI, Pydantic
-- **Dashboard**: Streamlit, Plotly
+- **Dashboard**: React, Recharts
 - **Testing**: pytest
 - **Config**: Hydra / YAML
 

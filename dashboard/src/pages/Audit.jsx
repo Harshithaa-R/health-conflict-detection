@@ -1,28 +1,6 @@
 import React, { useEffect, useState, useCallback } from "react";
 import api from "../api/client";
-
-// SVG icons for pipeline stages — no emojis
-const STAGE_ICONS = {
-  dataset_generation:  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>,
-  standardization:     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>,
-  blocking:            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>,
-  entity_resolution:   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>,
-  conflict_detection:  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>,
-  reliability_scoring: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>,
-  bayesian_resolution: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>,
-  risk_prediction:     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>,
-};
-
-const STAGE_LABELS = {
-  dataset_generation:  "Dataset Generation",
-  standardization:     "Standardization",
-  blocking:            "Blocking",
-  entity_resolution:   "Entity Resolution",
-  conflict_detection:  "Conflict Detection",
-  reliability_scoring: "Reliability Scoring",
-  bayesian_resolution: "Bayesian Resolution",
-  risk_prediction:     "Risk Prediction",
-};
+import { formatDateTime } from "../utils/formatDate";
 
 const CONFLICT_LABELS = {
   haemoglobin_conflict:    "Haemoglobin",
@@ -41,13 +19,14 @@ function humanise(raw) {
 }
 
 export default function Audit() {
-  const [pipeline,  setPipeline]  = useState({});
   const [records,   setRecords]   = useState([]);
   const [total,     setTotal]     = useState(0);
   const [stats,     setStats]     = useState(null);
   const [districts, setDistricts] = useState([]);
   const [loading,   setLoading]   = useState(true);
   const [error,     setError]     = useState(false);
+  const [reportMonth, setReportMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [monthlyReport, setMonthlyReport] = useState(null);
 
   const [search,   setSearch]   = useState("");
   const [district, setDistrict] = useState("");
@@ -72,10 +51,15 @@ export default function Audit() {
   }, [search, district, page]);
 
   useEffect(() => {
-    api.get("/audit/pipeline").then(r => setPipeline(r.data)).catch(() => {});
     api.get("/audit/stats").then(r => setStats(r.data)).catch(() => {});
     api.get("/conflicts/districts").then(r => setDistricts(r.data)).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    api.get("/audit/monthly", { params: { month: reportMonth } })
+      .then(response => setMonthlyReport(response.data))
+      .catch(() => setMonthlyReport(null));
+  }, [reportMonth]);
 
   useEffect(() => { fetchRecords(); }, [fetchRecords]);
 
@@ -85,70 +69,64 @@ export default function Audit() {
     </div>
   );
 
-  const total_stages = Object.values(pipeline).length;
-  const passed       = Object.values(pipeline).filter(Boolean).length;
   const totalPages   = Math.ceil(total / LIMIT);
 
   return (
     <div>
-      {/* Pipeline health */}
+      {/* Review totals */}
       <div style={{
         background: "#0f1623", borderRadius: 14,
         border: "1px solid rgba(255,255,255,0.07)",
         padding: "20px 24px", marginBottom: 20,
       }}>
-        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 16 }}>
-          <div>
-            <div style={{ fontSize: 10, color: "#4b5563", letterSpacing: "1.5px", fontWeight: 600, marginBottom: 4 }}>
-              PIPELINE HEALTH
-            </div>
-            <div style={{ fontSize: 24, fontWeight: 800, color: passed === total_stages && total_stages > 0 ? "#10b981" : "#f59e0b" }}>
-              {total_stages > 0 ? `${passed}/${total_stages} stages passing` : "Loading…"}
-            </div>
-          </div>
-          {stats && (
-            <div style={{ display: "flex", gap: 24, flexShrink: 0 }}>
-              {[
-                { label: "Total Resolved",   val: stats.total_resolved, color: "white" },
-                { label: "Had Conflicts",    val: stats.with_conflicts, color: "#f59e0b" },
-                { label: "Bayesian Applied", val: stats.auto_resolved,  color: "#60a5fa" },
-              ].map(s => (
-                <div key={s.label} style={{ textAlign: "center" }}>
-                  <div style={{ fontSize: 22, fontWeight: 700, color: s.color }}>
-                    {s.val?.toLocaleString()}
-                  </div>
-                  <div style={{ fontSize: 10, color: "#4b5563", letterSpacing: "1px", marginTop: 2 }}>{s.label}</div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Stage chips — SVG icons, no emojis */}
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-          {Object.entries(pipeline).map(([key, value]) => (
-            <div key={key} style={{
-              display: "flex", alignItems: "center", gap: 6,
-              background: value ? "rgba(16,185,129,0.08)" : "rgba(239,68,68,0.08)",
-              border: `1px solid ${value ? "rgba(16,185,129,0.2)" : "rgba(239,68,68,0.2)"}`,
-              borderRadius: 8, padding: "6px 12px",
-            }}>
-              <span style={{ color: value ? "#10b981" : "#ef4444" }}>
-                {STAGE_ICONS[key]}
-              </span>
-              <span style={{ fontSize: 11, color: value ? "#10b981" : "#ef4444", fontWeight: 600 }}>
-                {STAGE_LABELS[key] || key.replaceAll("_", " ")}
-              </span>
-              {value
-                ? <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>
-                : <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="3"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-              }
+        <h2 style={{ color: "white", fontSize: 15, margin: "0 0 16px" }}>Review overview</h2>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 16 }}>
+          {[
+            { label: "Current conflicts reviewed", val: stats?.total_resolved, color: "white" },
+            { label: "Awaiting review", val: stats?.manual_pending, color: "#f59e0b" },
+            { label: "Saved audit decisions", val: stats?.audit_records, color: "#cbd5e1" },
+            { label: "Accepted proposed values", val: stats?.auto_resolved, color: "#60a5fa" },
+            { label: "Manual corrections", val: stats?.manual_resolved, color: "#c084fc" },
+          ].map(metric => (
+            <div key={metric.label}>
+              <div style={{ fontSize: 21, fontWeight: 700, color: metric.color }}>
+                {metric.val?.toLocaleString() ?? "—"}
+              </div>
+              <div style={{ fontSize: 11, color: "#64748b", marginTop: 3 }}>{metric.label}</div>
             </div>
           ))}
         </div>
+        {stats?.historical_records > 0 && (
+          <p style={{ color: "#94a3b8", fontSize: 12, margin: "14px 0 0" }}>
+            {stats.audit_records} decisions are saved in the audit log. {stats.total_resolved} match conflicts in the current dataset; {stats.historical_records} remain as historical records.
+          </p>
+        )}
       </div>
 
       {/* Resolved records table */}
+      <div style={{
+        display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12,
+        background: "#0f1623", borderRadius: 10, padding: 14, marginBottom: 16,
+        border: "1px solid rgba(255,255,255,0.07)",
+      }}>
+        <label htmlFor="audit-report-month" style={{ color: "#94a3b8", fontSize: 13 }}>Monthly review report</label>
+        <input id="audit-report-month" type="month" value={reportMonth}
+          onChange={event => setReportMonth(event.target.value)}
+          style={{ color: "white", background: "#090d14", border: "1px solid #293548", padding: 8, borderRadius: 7 }} />
+        <span style={{ color: "#cbd5e1", fontSize: 12 }}>
+          {monthlyReport
+            ? `${monthlyReport.reviewed_total} reviews · ${monthlyReport.manual_overrides} manual overrides · ${monthlyReport.model_weighted_acceptances} model-weighted acceptances`
+            : "No report data for this month"}
+        </span>
+        <a href={`${api.defaults.baseURL}/audit/export.csv?from_date=${reportMonth}-01&to_date=${reportMonth}-${new Date(Number(reportMonth.slice(0, 4)), Number(reportMonth.slice(5, 7)), 0).getDate()}`}
+          style={{ color: "#93c5fd", fontSize: 12, marginLeft: "auto" }}>
+          Export monthly audit CSV
+        </a>
+        <button type="button" onClick={() => window.print()} style={{
+          color: "#cbd5e1", background: "transparent", border: "1px solid #334155",
+          padding: "8px 10px", borderRadius: 7, cursor: "pointer",
+        }}>Print report</button>
+      </div>
       <div style={{
         background: "#0f1623", borderRadius: 14,
         border: "1px solid rgba(255,255,255,0.07)", overflow: "hidden",
@@ -164,8 +142,7 @@ export default function Audit() {
             </span>
           </h3>
           <p style={{ fontSize: 12, color: "#4b5563", margin: 0 }}>
-            These are the final values accepted by the system after Bayesian weighted resolution.
-            Values from higher-reliability sources (PHC 97%, ANM 90%) carry more weight than lower-reliability ones (ASHA 65%).
+            Human review decisions and their recorded reasons. Model-weighted values are decision support only; they are not clinical determinations.
           </p>
         </div>
 
@@ -216,7 +193,7 @@ export default function Audit() {
         {/* Table header */}
         <div style={{
           display: "grid",
-          gridTemplateColumns: "1fr 1.3fr 1fr 1.4fr 1fr 1fr 1.3fr",
+          gridTemplateColumns: "1fr 1.1fr 0.8fr 1.2fr 1fr 1fr 1.5fr 1.3fr",
           padding: "10px 20px",
           borderBottom: "1px solid rgba(255,255,255,0.05)",
           fontSize: 10, color: "#374151", letterSpacing: "1.5px", fontWeight: 600,
@@ -226,6 +203,7 @@ export default function Audit() {
           <span>DISTRICT</span>
           <span>CONFLICT TYPE</span>
           <span>METHOD</span>
+          <span>REASON / OVERRIDES</span>
           <span>RESOLVED BY</span>
           <span>TIMESTAMP</span>
         </div>
@@ -243,7 +221,7 @@ export default function Audit() {
             return (
               <div key={r.patient_id} style={{
                 display: "grid",
-                gridTemplateColumns: "1fr 1.3fr 1fr 1.4fr 1fr 1fr 1.3fr",
+                gridTemplateColumns: "1fr 1.1fr 0.8fr 1.2fr 1fr 1fr 1.5fr 1.3fr",
                 padding: "12px 20px",
                 borderBottom: i < records.length - 1 ? "1px solid rgba(255,255,255,0.03)" : "none",
                 background: i % 2 === 0 ? "#0f1623" : "rgba(255,255,255,0.012)",
@@ -272,12 +250,21 @@ export default function Audit() {
   {r.resolution_method}
 </span>
 
+<span title={r.reason || ""} style={{ color: "#9ca3af", fontSize: 11, lineHeight: 1.4 }}>
+  {r.reason || "No reason recorded"}
+  {r.manual_overrides && Object.keys(r.manual_overrides).length > 0 && (
+    <span style={{ display: "block", color: "#c084fc", marginTop: 4 }}>
+      {Object.entries(r.manual_overrides).map(([field, value]) => `${field}: ${value}`).join(", ")}
+    </span>
+  )}
+</span>
+
 <span style={{ color: "#e2e8f0", fontSize: 12 }}>
   {r.resolved_by}
 </span>
 
 <span style={{ color: "#9ca3af", fontSize: 12 }}>
-  {r.resolved_at}
+  {formatDateTime(r.resolved_at)}
 </span>
               </div>
             );

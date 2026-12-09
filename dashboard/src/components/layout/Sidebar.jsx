@@ -36,6 +36,16 @@ const NAV = [
     ),
   },
   {
+    key: "data-quality",
+    label: "Data Quality",
+    icon: () => (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M12 3 2 21h20L12 3z"/>
+        <path d="M12 9v5M12 17h.01"/>
+      </svg>
+    ),
+  },
+  {
     key: "reliability",
     label: "Source Reliability",
     icon: () => (
@@ -65,9 +75,20 @@ const NAV = [
       </svg>
     ),
   },
+  {
+    key: "admin",
+    label: "Administration",
+    icon: () => (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <circle cx="12" cy="8" r="3"/>
+        <path d="M5 21v-2a7 7 0 0 1 14 0v2"/>
+        <path d="M19 8h3M20.5 6.5v3"/>
+      </svg>
+    ),
+  },
 ];
 
-export default function Sidebar({ setPage, activePage, open, setOpen, conflictCount }) {
+export default function Sidebar({ setPage, activePage, open, setOpen, conflictCount, user, visiblePages = [] }) {
   return (
     <div style={{
       width: open ? 260 : 64,
@@ -93,12 +114,19 @@ export default function Sidebar({ setPage, activePage, open, setOpen, conflictCo
         gap: 10,
       }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <div style={{
-            width: 36, height: 36, borderRadius: 10, flexShrink: 0,
-            background: "linear-gradient(135deg,#3b82f6,#1d4ed8)",
-            display: "flex", alignItems: "center", justifyContent: "center",
-            fontSize: 16, fontWeight: 800, color: "white",
-          }}>H</div>
+          <div aria-label="HealthSync" role="img" style={{
+            width: 36, height: 36, borderRadius: 11, flexShrink: 0,
+            background: "linear-gradient(145deg,#14b8a6,#2563eb 72%)",
+            display: "grid", placeItems: "center",
+            boxShadow: "0 5px 16px rgba(37,99,235,0.28)",
+          }}>
+            <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <path d="M16 27S5 20.6 5 12.2C5 8.8 7.4 6.5 10.3 6.5c2.4 0 4.2 1.4 5.7 3.8 1.5-2.4 3.3-3.8 5.7-3.8 2.9 0 5.3 2.3 5.3 5.7C27 20.6 16 27 16 27Z"
+                stroke="white" strokeWidth="1.8" strokeLinejoin="round" />
+              <path d="M8.8 16h4l2-4 3.2 8 2-4h3.2"
+                stroke="white" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </div>
           {open && (
             <div>
               <div style={{ fontSize: 15, fontWeight: 700, color: "white", whiteSpace: "nowrap" }}>HealthSync</div>
@@ -137,7 +165,7 @@ export default function Sidebar({ setPage, activePage, open, setOpen, conflictCo
 
       {/* Nav items */}
       <div style={{ display: "flex", flexDirection: "column", gap: 2, padding: open ? "0 10px" : "8px 10px" }}>
-        {NAV.map(({ key, label, icon, badge }) => {
+        {NAV.filter(({ key }) => visiblePages.includes(key)).map(({ key, label, icon, badge }) => {
           const isActive = activePage === key;
           const badgeNum = badge ? conflictCount : null;
           return (
@@ -216,13 +244,13 @@ export default function Sidebar({ setPage, activePage, open, setOpen, conflictCo
           background: "linear-gradient(135deg,#3b82f6,#1d4ed8)",
           display: "flex", alignItems: "center", justifyContent: "center",
           fontSize: 14, fontWeight: 700, color: "white", flexShrink: 0,
-        }}>N</div>
+        }}>{(user?.name || "U").slice(0, 1).toUpperCase()}</div>
         {open && (
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: 13, color: "white", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-              District Health Officer
+              {user?.name}
             </div>
-            <div style={{ fontSize: 11, color: "#4b5563" }}>Karnataka</div>
+            <div style={{ fontSize: 11, color: "#4b5563", textTransform: "capitalize" }}>{user?.role}</div>
           </div>
         )}
         {open && <div style={{ width: 8, height: 8, borderRadius: "50%", background: "#10b981", flexShrink: 0 }} />}
